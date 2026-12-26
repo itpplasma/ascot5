@@ -168,6 +168,7 @@ void endcond_check_fo(particle_simd_fo* p_f, particle_simd_fo* p_i,
                     p_f->time[i] = p_i->time[i] + w*(p_f->time[i] - p_i->time[i]);
                     p_f->mileage[i] = p_i->mileage[i]
                                      + w*(p_f->mileage[i] - p_i->mileage[i]);
+                    p_f->theta[i] = p_i->theta[i] + w*(p_f->theta[i] - p_i->theta[i]);
                     if(sim->wall_data.type == wall_type_3D) {
                         p_f->r[i] = hypot(x, y);
                         p_f->phi[i] = p_i->phi[i] + atan2(sin(phi), cos(phi));
@@ -413,6 +414,7 @@ void endcond_check_gc(particle_simd_gc* p_f, particle_simd_gc* p_i,
                     p_f->time[i] = p_i->time[i] + w*(p_f->time[i] - p_i->time[i]);
                     p_f->mileage[i] = p_i->mileage[i]
                                      + w*(p_f->mileage[i] - p_i->mileage[i]);
+                    p_f->theta[i] = p_i->theta[i] + w*(p_f->theta[i] - p_i->theta[i]);
                     if(sim->wall_data.type == wall_type_3D) {
                         p_f->r[i] = hypot(x, y);
                         p_f->phi[i] = p_i->phi[i] + atan2(sin(phi), cos(phi));
@@ -424,7 +426,6 @@ void endcond_check_gc(particle_simd_gc* p_f, particle_simd_gc* p_i,
                     p_f->z[i] = p_i->z[i] + w*(p_f->z[i] - p_i->z[i]);
                     p_f->ppar[i] = p_i->ppar[i] + w*(p_f->ppar[i] - p_i->ppar[i]);
                     p_f->mu[i] = p_i->mu[i] + w*(p_f->mu[i] - p_i->mu[i]);
-                    p_f->zeta[i] = p_i->zeta[i] + w*(p_f->zeta[i] - p_i->zeta[i]);
                     real B_dB[15], psi[1], rho[2];
                     a5err wallerr = B_field_eval_B_dB(B_dB, p_f->r[i], p_f->phi[i],
                         p_f->z[i], p_f->time[i], &sim->B_data);

@@ -907,6 +907,7 @@ class TestWallEndState(unittest.TestCase):
                             p.r[0], p.phi[0] = np.hypot(xx, yy), np.arctan2(yy, xx)
                         initial.time[0], final.time[0] = (4, 2) if reverse else (2, 4)
                         initial.mileage[0], final.mileage[0] = 10, 12
+                        initial.theta[0], final.theta[0] = 6, 8
                         getattr(ascot2py, "endcond_check_"+kind)(
                             ctypes.byref(final), ctypes.byref(initial), ctypes.byref(sim))
                         self.assertGreater(final.walltile[0], 0)
@@ -919,6 +920,7 @@ class TestWallEndState(unittest.TestCase):
                         expected_time = 4-2*w if reverse else 2+2*w
                         self.assertAlmostEqual(final.time[0], expected_time, places=14)
                         self.assertAlmostEqual(final.mileage[0], 10+2*w, places=14)
+                        self.assertAlmostEqual(final.theta[0], 6+2*w, places=14)
                     finally:
                         for p in states:
                             for name, _ in p._fields_:
@@ -1023,6 +1025,42 @@ class TestAscot(unittest.TestCase):
                 if name != "n_mrk":
                     ascot2py.libascot_deallocate(getattr(p, name))
             a5.simulation_free()
+
+    def test_mhd_gyroangle(self):
+        """A mode without amplitude must not change the adaptive GC step."""
+        from a5py.ascot5io.mhd import MHD_STAT
+        from a5py.ascot5io.options import Opt
+
+        a5 = Ascot("unittest.h5")
+        a5.data.active.efield.activate()
+        opt = Opt.get_default()
+        opt.update({"SIM_MODE": 2, "ENABLE_ORBIT_FOLLOWING": 1,
+                    "ENABLE_ADAPTIVE": 1, "ADAPTIVE_TOL_ORBIT": 1e-10,
+                    "ADAPTIVE_MAX_DRHO": 0.1, "ADAPTIVE_MAX_DPHI": 2,
+                    "FIXEDSTEP_USE_USERDEFINED": 1,
+                    "FIXEDSTEP_USERDEFINED": 1e-8,
+                    "ENDCOND_SIMTIMELIM": 1, "ENDCOND_LIM_SIMTIME": 1e-6,
+                    "ENDCOND_MAX_MILEAGE": 1e-6})
+        mrk = Marker.generate("gc", n=10, species="alpha")
+        mrk["r"][:] = np.linspace(6.8, 7.6, 10)
+        mrk["phi"][:] = 90
+        mrk["energy"][:] = 3.5e6
+        mrk["pitch"][:] = 0.5
+        mhd = MHD_STAT.create_dummy()
+        mhd["amplitude"] = np.zeros(mhd["nmode"])
+        zeta = []
+        for enable_mhd in [0, 1]:
+            opt["ENABLE_MHD"] = enable_mhd
+            try:
+                a5.simulation_initinputs(mhd=mhd)
+                a5.simulation_initoptions(**opt)
+                a5.simulation_initmarkers(**mrk)
+                run = a5.simulation_run(printsummary=False)
+                zeta.append(run.getstate("zeta", state="end").to("rad").v)
+            finally:
+                a5.simulation_free()
+        np.testing.assert_allclose(
+            np.exp(1j*zeta[1]), np.exp(1j*zeta[0]), rtol=0, atol=1e-6)
 
     def test_gc_collision_repeated_pitch_reflection(self):
         """Large finite kicks must retain nonnegative magnetic moment."""
@@ -1156,6 +1194,7 @@ class TestAscot(unittest.TestCase):
 
     def test_gc_conservation(self):
         """Adaptive GC tolerance must control drift over a long static orbit."""
+        from a5py.ascot5io.mhd import MHD_STAT
         from a5py.ascot5io.options import Opt
 
         a5 = Ascot("unittest.h5")
@@ -1175,27 +1214,33 @@ class TestAscot(unittest.TestCase):
         mrk["phi"][:] = 90
         mrk["energy"][:] = 55000
         mrk["pitch"] = np.array([0.4, 0.9])
-        try:
-            a5.simulation_initinputs()
-            a5.simulation_initoptions(**opt)
-            a5.simulation_initmarkers(**mrk)
-            run = a5.simulation_run(printsummary=False)
-            for mid in [1, 2]:
-                with self.subTest(marker=mid):
-                    endcond = run.getstate("endcond", state="end", ids=mid)
-                    self.assertTrue(State.endcond_check(
-                        int(endcond[0]), "TLIM NOT ABORTED"))
-                    time, energy, momentum = run.getorbit(
-                        "mileage", "ekin", "ptor", ids=mid)
-                    energy0, momentum0 = run.getstate(
-                        "ekin", "ptor", state="ini", ids=mid)
-                    self.assertGreater(time.max().to("s").v, 0.339)
-                    for value, initial in [(energy, energy0),
-                                           (momentum, momentum0)]:
-                        self.assertTrue(np.isfinite(value).all())
-                        self.assertLess(np.max(np.abs(value/initial - 1)), 1e-6)
-        finally:
-            a5.simulation_free()
+        # A mode without amplitude selects the MHD variant of the same step
+        mhd = MHD_STAT.create_dummy()
+        mhd["amplitude"] = np.zeros(mhd["nmode"])
+        for enable_mhd in [0, 1]:
+            opt["ENABLE_MHD"] = enable_mhd
+            try:
+                a5.simulation_initinputs(mhd=mhd)
+                a5.simulation_initoptions(**opt)
+                a5.simulation_initmarkers(**mrk)
+                run = a5.simulation_run(printsummary=False)
+                for mid in [1, 2]:
+                    with self.subTest(marker=mid, mhd=enable_mhd):
+                        endcond = run.getstate("endcond", state="end", ids=mid)
+                        self.assertTrue(State.endcond_check(
+                            int(endcond[0]), "TLIM NOT ABORTED"))
+                        time, energy, momentum = run.getorbit(
+                            "mileage", "ekin", "ptor", ids=mid)
+                        energy0, momentum0 = run.getstate(
+                            "ekin", "ptor", state="ini", ids=mid)
+                        self.assertGreater(time.max().to("s").v, 0.339)
+                        for value, initial in [(energy, energy0),
+                                               (momentum, momentum0)]:
+                            self.assertTrue(np.isfinite(value).all())
+                            self.assertLess(
+                                np.max(np.abs(value/initial - 1)), 1e-6)
+            finally:
+                a5.simulation_free()
 
     def test_initandsim(self):
         """Test :class:`Ascotpy` initialization and simulation routines.
